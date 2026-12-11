@@ -22,7 +22,7 @@ metadata:
   namespace: practice
 type: Opaque
 stringData:                            # plain text here, stored as base64
-  DB_PASSWORD: change-me
+  DB_PASSWORD: change-mo
 ---
 apiVersion: v1
 kind: ServiceAccount

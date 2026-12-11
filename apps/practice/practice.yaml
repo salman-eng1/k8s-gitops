@@ -1,17 +1,93 @@
-# practice-app.yaml  — apply it on a control plane
-apiVersion: argoproj.io/v1alpha1
-kind: Application
+apiVersion: v1
+kind: Namespace
 metadata:
-  name: practice
-  namespace: argocd                 # Application objects always live in Argo CD's namespace
+  name: practice                       # everything in one place; delete it to clean up
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: practice
+data:
+  APP_MODE: production                 # becomes env var APP_MODE (envFrom)
+  LOG_LEVEL: info                      # becomes env var LOG_LEVEL
+  app.properties: |                    # becomes the file /etc/app/app.properties
+    greeting=hello from the ConfigMap
+    max_items=50
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret
+  namespace: practice
+type: Opaque
+stringData:                            # plain text here, stored as base64
+  DB_PASSWORD: change-me
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pod-reader                     # the identity (WHO)
+  namespace: practice
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: read-pods                      # the permissions (WHAT)
+  namespace: practice
+rules:
+  - apiGroups: [""]                    # "" = core group (pods, services, secrets...)
+    resources: ["pods", "pods/log"]    # Pods and their logs
+    verbs: ["get", "list", "watch"]    # read only: no create / update / delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pod-reader-can-read-pods       # the link between WHO and WHAT
+  namespace: practice                  # permissions apply in this namespace only
+subjects:
+  - kind: ServiceAccount
+    name: pod-reader
+    namespace: practice
+roleRef:                               # cannot be changed later: delete and recreate the binding
+  kind: Role
+  name: read-pods
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: demo
+  namespace: practice
 spec:
-  project: default                  # Argo CD's built-in project (allows any repo / any destination)
-  source:
-    repoURL: https://github.com/salman-eng1/k8s-gitops.git   # WHERE the desired state is
-    targetRevision: main            # which branch (or tag / commit) to follow
-    path: apps/practice             # which folder inside the repo
-  destination:
-    server: https://kubernetes.default.svc   # "this same cluster" (the in-cluster API address)
-    namespace: practice             # default namespace for resources that don't set one
-  # no syncPolicy yet = MANUAL sync: Argo CD shows differences but changes nothing by itself
-
+  serviceAccountName: pod-reader       # run with this identity; its token is mounted automatically
+  containers:
+    - name: demo
+      image: curlimages/curl:8.23.0    # small image with curl, to call the API by hand
+      command: ["sh", "-c", "sleep 3600"]
+      envFrom:
+        - configMapRef:
+            name: app-config           # every simple key -> an env var
+      env:
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:              # one key of the Secret -> one env var
+              name: app-secret
+              key: DB_PASSWORD
+      volumeMounts:
+        - name: config
+          mountPath: /etc/app          # ConfigMap file appears here
+          readOnly: true
+        - name: secret
+          mountPath: /etc/secret       # one file per Secret key, kept in memory (tmpfs)
+          readOnly: true
+  volumes:
+    - name: config
+      configMap:
+        name: app-config
+        items:                         # mount only this key, as this file name
+          - key: app.properties
+            path: app.properties
+    - name: secret
+      secret:
+        secretName: app-secret

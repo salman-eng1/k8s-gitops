@@ -1,0 +1,17 @@
+# practice-app.yaml  — apply it on a control plane
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: practice
+  namespace: argocd                 # Application objects always live in Argo CD's namespace
+spec:
+  project: default                  # Argo CD's built-in project (allows any repo / any destination)
+  source:
+    repoURL: https://github.com/<your-user>/k8s-gitops.git   # WHERE the desired state is
+    targetRevision: main            # which branch (or tag / commit) to follow
+    path: apps/practice             # which folder inside the repo
+  destination:
+    server: https://kubernetes.default.svc   # "this same cluster" (the in-cluster API address)
+    namespace: practice             # default namespace for resources that don't set one
+  # no syncPolicy yet = MANUAL sync: Argo CD shows differences but changes nothing by itself
+
